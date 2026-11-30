@@ -45,11 +45,12 @@ jobs:
           python3 hot/factors.py || true
           python3 hot/lineage_link.py || true
           python3 lab/run.py || true
+          timeout 600 python3 shorts/build.py || true   # 🎬 쇼츠 ①②③ 최근 30일 흥행·조회 갱신 + ④ 우리 쇼츠(무료 RSS·innertube, 2026-11-30)
           curl -s -m 5 -d "{\"stage\":\"완료 (페이지 반영은 다음 떡상 갱신 때)\",\"pct\":100,\"run\":\"$GITHUB_RUN_ID\"}" https://ntfy.sh/gatseonbi-lab-q7x3k9 || true
       - name: 커밋
         run: |
           git config user.name "hot-bot"; git config user.email "hot-bot@users.noreply.github.com"
-          git add hot/db hot/factors.json hot/lineage.json lab/history.json lab/hits_auto.json
+          git add hot/db hot/factors.json hot/lineage.json lab/history.json lab/hits_auto.json shorts/data.json
           git diff --cached --quiet && exit 0
           git commit -m "떡상 심층 $(TZ=Asia/Seoul date '+%m/%d %H:%M')"
           for i in 1 2 3; do git pull --rebase -q && git push -q && break; sleep 5; done
