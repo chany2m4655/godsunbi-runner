@@ -24,7 +24,7 @@ jobs:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
         run: |
           if [ -z "$YT_API_KEY" ]; then echo "::warning::secret YT_API_KEY 가 없어 건너뜀"; echo SKIP=1 >> $GITHUB_ENV; exit 0; fi
-          if [ "$(date -u +%H)" = "21" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then (cd hot && python3 discover.py) || true; fi   # 새 채널 발굴: 하루 1회 KST 06시
+          if [ "$(date -u +%H)" = "21" ]; then (cd hot && python3 discover.py) || true; fi   # 새 채널 발굴: 하루 1회 KST 06시
           python3 hot/collect.py
           python3 hot/trend.py || true
           python3 hot/factors.py || true
@@ -40,7 +40,7 @@ jobs:
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
         run: |
-          if [ "$(date -u +%H)" = "21" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then python3 timing/collect.py; else echo "06시 회차만 실행"; fi
+          if [ "$(date -u +%H)" = "21" ]; then python3 timing/collect.py; else echo "06시 회차만 실행"; fi
       - name: 📊 성과 수집(조회수) — 매 회차
         if: env.SKIP != '1'
         continue-on-error: true
@@ -56,7 +56,7 @@ jobs:
           YT_REFRESH_GODSUNBI: ${{ secrets.YT_REFRESH_GODSUNBI }}
           YT_REFRESH_YADAM: ${{ secrets.YT_REFRESH_YADAM }}
         run: |
-          if [ "$(date -u +%H)" != "21" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then echo "06시 회차만"; exit 0; fi
+          if [ "$(date -u +%H)" != "21" ]; then echo "06시 회차만"; exit 0; fi
           if [ -z "$YT_OAUTH_CLIENT_ID" ]; then echo "OAuth 없음 — 건너뜀"; exit 0; fi
           python3 perf/analytics.py
       - name: 📊 스튜디오 실시간 지표
