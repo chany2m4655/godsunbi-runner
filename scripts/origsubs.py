@@ -32,20 +32,18 @@ def from_json3(body):
         if t: rows.append((e.get('tStartMs', 0), t))
     return rows
 def from_vtt(body):
-    rows, cur = [], None
-    for blk in body.split('\n\n'):
+    # 유튜브 자동자막 VTT 는 롤업(앞 줄 반복) 형식: 단어 타이밍 태그(<c>)가 있는 줄만 새 말이다.
+    blks = body.split('\n\n'); roll = '<c>' in body
+    rows = []
+    for blk in blks:
         m = re.search(r'(\d+):(\d+):(\d+)\.(\d+) -->', blk)
         if not m: continue
         ms = ((int(m[1]) * 60 + int(m[2])) * 60 + int(m[3])) * 1000 + int(m[4])
-        lines = [re.sub(r'<[^>]+>', '', x).strip() for x in blk.split('\n')[1:]]
-        t = ' '.join(x for x in lines if x)
-        if t and (not rows or t != rows[-1][1]): rows.append((ms, html.unescape(t)))
-    # VTT 롤업 자막의 겹침 제거: 앞 줄이 다음 줄의 앞부분이면 앞 줄 버림
-    out = []
-    for i, (ms, t) in enumerate(rows):
-        if i + 1 < len(rows) and rows[i + 1][1].startswith(t): continue
-        out.append((ms, t))
-    return out
+        lines = blk.split('\n')[1:]
+        if roll: lines = [x for x in lines if '<c>' in x or re.search(r'<\d\d:\d\d', x)]
+        t = ' '.join(html.unescape(re.sub(r'<[^>]+>', '', x)).strip() for x in lines).strip()
+        if t and (not rows or t != rows[-1][1]): rows.append((ms, t))
+    return rows
 def transcript(v):
     log = []
     for a in range(int(os.environ.get('WORKER_TRIES', '3'))):
@@ -151,7 +149,7 @@ for v in ids:
     try: meta = dataapi_meta(v); apiok = bool(KEY)
     except Exception as e: print('  meta 실패', e)
     if apiok and not meta:
-        json.dump({'gone': True, 'at': time.strftime('%Y-%m-%d')}, open(d + '/nosubs.json', 'w')); print('GONE %s 삭제·비공개 영상(Data API 항목 없음)' % v, flush=True); continue
+        json.dump({'gone': True, 'at': time.strftime('%Y-%m-%d')}, open(d + '/nosubs.json', 'w')); failed.pop(v, None); print('GONE %s 삭제·비공개 영상(Data API 항목 없음)' % v, flush=True); continue
     rows, info, wd = transcript(v)
     if not meta and wd and wd.get('meta'):
         m = wd['meta']; meta = {'id': v, 'title': m.get('title'), 'channel': m.get('author'), 'channel_id': m.get('channelId'), 'duration': int(m.get('lengthSeconds') or 0), 'view_count': int(m.get('viewCount') or 0), 'description': m.get('shortDescription'), 'source': 'innertube-player'}
