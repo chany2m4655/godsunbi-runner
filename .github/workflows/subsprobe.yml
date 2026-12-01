@@ -1,0 +1,40 @@
+# 유튜브 자막·메타·댓글 무료 수집 방식 비교 시험 (토큰·LLM 0). 결과는 로그 요약 + 비공개 godsunbi 'subs-out' 브랜치.
+name: subsprobe
+on:
+  workflow_dispatch:
+    inputs:
+      ids: {description: "영상 ID(쉼표)", required: true, default: "1EeQCXJPRAw,yyXXxyDEDcs,vMbf5yqw9js"}
+permissions: {contents: read}
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with: {deno-version: v2.x}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: pip install -q -U "yt-dlp[default]" youtube-transcript-api youtube-comment-downloader requests
+      - name: 공인 IP
+        run: curl -s https://ipinfo.io/json | grep -E '"(org|country)"' || true
+      - name: 1차 (PO 토큰 없음)
+        env: {YT_API_KEY: "${{ secrets.YT_API_KEY }}"}
+        run: python3 scripts/subsprobe.py "${{ inputs.ids }}" || true
+      - name: youtubei.js
+        run: |
+          mkdir -p /tmp/ytjs && cp scripts/ytjs_probe.mjs /tmp/ytjs/ && cd /tmp/ytjs && npm init -y >/dev/null && npm i -s youtubei.js@latest >/dev/null 2>&1
+          node ytjs_probe.mjs "${{ inputs.ids }}" || true
+      - name: 2차 yt-dlp + bgutil PO 토큰 서버
+        run: |
+          docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider >/dev/null
+          pip install -q -U bgutil-ytdlp-pot-provider
+          sleep 8
+          for v in $(echo "${{ inputs.ids }}" | tr ',' ' '); do
+            for c in default mweb web; do
+              a=""; [ "$c" != default ] && a="--extractor-args youtube:player_client=$c"
+              out=$(timeout 180 yt-dlp --no-warnings --skip-download --write-auto-subs --write-subs --sub-langs 'ko.*,ko' --sub-format json3 $a -o "pot_$c/%(id)s.%(ext)s" "https://www.youtube.com/watch?v=$v" 2>&1 | tail -2 | tr '\n' ' ')
+              n=$(ls pot_$c/$v* 2>/dev/null | wc -l)
+              [ "$n" -gt 0 ] && echo "OK   yt-dlp+bgutil:$c $v subs=$n" || echo "FAIL yt-dlp+bgutil:$c $v ${out: -200}"
+            done
+          done
