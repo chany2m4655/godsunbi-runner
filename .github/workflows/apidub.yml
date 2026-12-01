@@ -16,6 +16,8 @@ on:
       relite: {description: "1=라이트 조각을 메인 모델로 다시", required: false, default: "0"}
       redo: {description: "gemini: 이 인물만 preset 보이스로 새로(쉼표), 빈칸=전부 preset", required: false, default: ""}
       redesign: {description: "디자인 보이스 키 소진 시 다른 프로젝트에 사본 디자인 (0/1)", required: false, default: "0"}
+      mode: {description: "효율화: dlg(기본, 요청 280 넘으면 mix로 자동)/mix/legacy(옛 방식)", required: false, default: ""}
+      tier: {description: "flex(기본, 50% 할인)/standard", required: false, default: ""}
 permissions:
   contents: read
 concurrency:
@@ -31,7 +33,7 @@ jobs:
         run: |
           J="$GITHUB_EVENT_PATH"
           EP=$(jq -r '.inputs.ep // ""' "$J"); echo "::add-mask::$EP"
-          for k in ep sections model lite relite redo redesign; do
+          for k in ep sections model lite relite redo redesign mode tier; do
             v=$(jq -r ".inputs.$k // \"\"" "$J"); echo "IN_${k^^}=$v" >> "$GITHUB_ENV"
           done
           echo "eph=$(printf '%s' "$EP" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
@@ -49,6 +51,12 @@ jobs:
           path: apidub_cache.enc
           key: apidub-enc-${{ inputs.engine }}-${{ steps.in.outputs.eph }}-${{ github.run_id }}
           restore-keys: apidub-enc-${{ inputs.engine }}-${{ steps.in.outputs.eph }}-
+      - name: 키별 하루 사용량 장부 복원 (키 해시·횟수만, 값 없음)
+        uses: actions/cache/restore@v4
+        with:
+          path: apidub_usage.json
+          key: apidub-usage-${{ github.run_id }}
+          restore-keys: apidub-usage-
       - name: 캐시 풀기
         env: {CK: "${{ secrets.PRIVATE_REPO_TOKEN }}"}
         run: |
@@ -66,14 +74,22 @@ jobs:
           GEMINI_API_KEY_6: ${{ secrets.GEMINI_API_KEY_6 }}
           GEMINI_API_KEY_7: ${{ secrets.GEMINI_API_KEY_7 }}
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEYS_FREE: ${{ secrets.GEMINI_API_KEYS_FREE }}
+          GEMINI_USAGE_PATH: ${{ github.workspace }}/apidub_usage.json
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ENGINE: ${{ inputs.engine }}
         run: |
           set -o pipefail
           export GEMINI_NO_LITE=$([ "$IN_LITE" = "1" ] && echo 0 || echo 1)   # 한 편 음질 통일
           export GEMINI_REDESIGN="$IN_REDESIGN"
-          python -u apidub/apidub.py --engine "$ENGINE" --ep "$IN_EP" --sections "$IN_SECTIONS" --model "$IN_MODEL" --out out --redo "$IN_REDO" --relite "$IN_RELITE" 2>&1 \
+          python -u apidub/apidub.py --engine "$ENGINE" --ep "$IN_EP" --sections "$IN_SECTIONS" --model "$IN_MODEL" --out out --redo "$IN_REDO" --relite "$IN_RELITE" --mode "$IN_MODE" --tier "$IN_TIER" 2>&1 \
             | sed -u -E 's/^(\s*\[(생성 )?[0-9]+\/[0-9]+\] s[0-9]+ [^(]*\([^)]*\)) .*$/\1 …/'
+      - name: 장부 저장
+        if: always() && hashFiles('apidub_usage.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: apidub_usage.json
+          key: apidub-usage-${{ github.run_id }}
       - name: 조각 캐시 암호화
         if: always()
         env: {CK: "${{ secrets.PRIVATE_REPO_TOKEN }}"}
