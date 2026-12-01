@@ -1,7 +1,7 @@
 # 원본 흥행작 자막 전문·메타·댓글 100·장면 5장 무인 수집 v2 — 여러 도구 순환 체인 (Hark 토큰·LLM 0, 유료 API 0)
 # 자막: 워커 3개(godsunbi-subs/-subs2/-subs3) × 클라이언트, Invidious(자동 목록, 직접/워커 경유), Piped, yt-dlp+bgutil, youtube-transcript-api, youtubei.js
 #       편마다 시작 공급자를 돌림(라운드로빈), 이번 실행에서 연속 3회 실패한 공급자는 건너뜀, 누적 성적 orig-out/_state/provider_stats.json
-# 댓글: Data API 무료 쿼터 · youtube-comment-downloader · Invidious comments (같은 방식으로 순환)
+# 메타: 워커 player 응답 → Invidious /videos → (마지막) Data API / 댓글: youtube-comment-downloader → Invidious → (마지막) Data API, Data API 일일 3,000유닛 상한
 # 목록: 비공개 godsunbi origsubs/ids.txt → 다 끝나면 흥행 계보(hot/lineage.json top)·newhit/data.json 미수집 편 자동 추가
 # 결과: godsunbi 'orig-out' 브랜치 <ID>/ , 실행별 공급자 표 _state/runs/<run>.json
 # 트리거: 하루 4회 schedule(KST 01:20·07:20·13:20·19:20) + workflow_dispatch
@@ -52,6 +52,7 @@ jobs:
           YTJS_DIR: /tmp/ytjs
           YTJS_SCRIPT: /tmp/ytjs/ytjs_tr.mjs
           TIME_BUDGET: "5400"
+          DATAAPI_CAP: "3000"   # Data API 일일 상한(우리 몫, 태평양시 자정=KST 17:00 리셋). 넘으면 Data API 단계 건너뜀
         run: |
           if [ -s priv/origsubs/worker_key.txt ]; then K=$(tr -d '\n' < priv/origsubs/worker_key.txt); echo "::add-mask::$K"; export SUBS_KEY="$K"; fi
           if [ -s priv/origsubs/workers.txt ]; then export SUBS_WORKERS=$(grep -v '^#' priv/origsubs/workers.txt | paste -sd, -); fi

@@ -245,8 +245,17 @@ def run_chain(chain, k, v, ctx):
 
 # ---------- 메타 / 댓글 ----------
 QUOTA = {'dead': False}
-def dataapi_meta(v):
+# Data API 일일 사용 상한(우리 수집기 몫): 쿼터 날짜는 태평양시 자정(=KST 17:00)에 바뀜
+CAP = int(os.environ.get('DATAAPI_CAP', '3000'))
+def _ptday(): return time.strftime('%Y-%m-%d', time.gmtime(time.time() - 8 * 3600))
+usage = jload(DONE + '/_state/dataapi_usage.json', {})
+if usage.get('day') != _ptday(): usage = {'day': _ptday(), 'units': 0, 'cap': CAP}
+def spend(u):
     if QUOTA['dead']: raise Exception('DataAPI 쿼터 소진(이번 실행 중지)')
+    if usage['units'] + u > CAP: raise Exception('DataAPI 일일 상한 %d유닛 도달 — 건너뜀' % CAP)
+    usage['units'] += u
+def dataapi_meta(v):
+    spend(1)
     r = S.get('https://www.googleapis.com/youtube/v3/videos', params={'part': 'snippet,statistics,contentDetails', 'id': v, 'key': KEY}, timeout=30).json()
     if 'error' in r:
         if 'quota' in json.dumps(r['error']).lower(): QUOTA['dead'] = True; print('  Data API 쿼터 소진 — 이번 실행은 워커 메타로 대체', flush=True)
@@ -261,13 +270,48 @@ def dataapi_meta(v):
             'duration': dur, 'view_count': int(st.get('viewCount', 0)), 'like_count': int(st['likeCount']) if 'likeCount' in st else None,
             'comment_count': int(st['commentCount']) if 'commentCount' in st else None, 'description': sn.get('description', ''), 'tags': sn.get('tags', []),
             'thumbnail': (sn.get('thumbnails', {}).get('maxres') or sn.get('thumbnails', {}).get('high') or {}).get('url'), 'source': 'youtube-data-api'}
-    c = S.get('https://www.googleapis.com/youtube/v3/channels', params={'part': 'statistics', 'id': sn['channelId'], 'key': KEY}, timeout=30).json()
-    ci = (c.get('items') or [{}])[0].get('statistics', {})
-    meta['channel_subscribers'] = int(ci['subscriberCount']) if ci.get('subscriberCount') else None
+    try:
+        spend(1)
+        c = S.get('https://www.googleapis.com/youtube/v3/channels', params={'part': 'statistics', 'id': sn['channelId'], 'key': KEY}, timeout=30).json()
+        ci = (c.get('items') or [{}])[0].get('statistics', {})
+        meta['channel_subscribers'] = int(ci['subscriberCount']) if ci.get('subscriberCount') else None
+    except Exception: pass
     return meta
+IMETA = {'consec': 0}
+def inv_meta(v):
+    # Invidious /api/v1/videos — 업로드일·좋아요·태그·구독자 문구 (Data API 대신). 연속 4회 실패하면 이번 실행에선 그만.
+    if IMETA['consec'] >= 4: return None
+    for h, via in ((INV[0], None), (INV[0], 1), (INV[-1], None)):
+        try:
+            r = inv_get(h, '/api/v1/videos/%s?fields=title,author,authorId,published,lengthSeconds,viewCount,likeCount,keywords,subCountText,description,storyboards' % v, via, timeout=15)
+            if r.status_code != 200: continue
+            d = r.json()
+            if d.get('title'): IMETA['consec'] = 0; d['_host'] = h; return d
+        except Exception: pass
+    IMETA['consec'] += 1
+    return None
+def build_meta(v, ctx):
+    # 1순위 워커 player 응답, 2순위 Invidious, 마지막 Data API(상한 안에서)
+    m = ctx.get('wmeta'); im = inv_meta(v)
+    if m or im:
+        meta = {'id': v, 'title': (m or {}).get('title') or (im or {}).get('title'), 'channel': (m or {}).get('author') or (im or {}).get('author'),
+                'channel_id': (m or {}).get('channelId') or (im or {}).get('authorId'), 'duration': int((m or {}).get('lengthSeconds') or (im or {}).get('lengthSeconds') or 0),
+                'view_count': int((m or {}).get('viewCount') or (im or {}).get('viewCount') or 0), 'description': (m or {}).get('shortDescription') or (im or {}).get('description'),
+                'source': '+'.join(x for x, y in (('innertube-player', m), ('invidious', im)) if y)}
+        if im:
+            meta.update({'upload_date': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(im['published'])) if im.get('published') else None,
+                         'like_count': im.get('likeCount'), 'tags': im.get('keywords') or [], 'channel_subscribers_text': im.get('subCountText')})
+            if not ctx.get('sb'):
+                sb = [x for x in im.get('storyboards') or [] if x.get('templateUrl', '').startswith('https://i.ytimg.com')]
+                if sb: ctx['sb'] = max(sb, key=lambda x: x.get('width', 0))
+        return meta
+    if KEY:
+        try: return dataapi_meta(v)
+        except Exception as e: print('  meta(Data API) 실패', str(e)[:80])
+    return None
 def c_dataapi(v, ctx):
     if not KEY: raise Exception('키 없음')
-    if QUOTA['dead']: raise Exception('쿼터 소진')
+    spend(1)
     r = S.get('https://www.googleapis.com/youtube/v3/commentThreads', params={'part': 'snippet', 'videoId': v, 'order': 'relevance', 'maxResults': 100, 'textFormat': 'plainText', 'key': KEY}, timeout=30)
     if r.status_code == 403 and 'commentsDisabled' in r.text: raise NoSubs('댓글 막힘')
     if r.status_code != 200:
@@ -299,8 +343,9 @@ def c_inv(host, via=None):
         if not cs: raise Exception('0개')
         return cs[:100], 'invidious(top):' + host
     return f
-CP = [('c:data-api', c_dataapi), ('c:inv:' + INV[0], c_inv(INV[0])), ('c:youtube-comment-downloader', c_ycd), ('c:invw:' + INV[0], c_inv(INV[0], via=1))]
+CP = [('c:youtube-comment-downloader', c_ycd), ('c:inv:' + INV[0], c_inv(INV[0])), ('c:invw:' + INV[0], c_inv(INV[0], via=1))]
 if len(INV) > 1: CP.append(('c:inv:' + INV[1], c_inv(INV[1])))
+CP.append(('c:data-api', c_dataapi))   # 마지막 폴백(일일 상한 안에서)
 print('댓글 공급자 %d개:' % len(CP), ' → '.join(n for n, _ in CP), flush=True)
 
 # ---------- 장면·규칙 통계 ----------
@@ -347,16 +392,8 @@ def rule_stats(rows, dur):
 # ---------- 한 편 처리 ----------
 def process(v, k):
     d = '%s/%s' % (OUT, v); os.makedirs(d, exist_ok=True); t0 = time.time(); ctx = {}
-    meta = None; apiok = False
-    if KEY:
-        try: meta = dataapi_meta(v); apiok = True
-        except Exception as e: print('  meta 실패', str(e)[:80])
-    if apiok and not meta:
-        json.dump({'gone': True, 'at': time.strftime('%Y-%m-%d')}, open(d + '/nosubs.json', 'w')); failed.pop(v, None)
-        print('GONE  %s 삭제·비공개(Data API 항목 없음)' % v, flush=True); return 'gone'
     res, pname, errs = run_chain(TP, k, v, ctx)
-    if not meta and ctx.get('wmeta'):
-        m = ctx['wmeta']; meta = {'id': v, 'title': m.get('title'), 'channel': m.get('author'), 'channel_id': m.get('channelId'), 'duration': int(m.get('lengthSeconds') or 0), 'view_count': int(m.get('viewCount') or 0), 'description': m.get('shortDescription'), 'source': 'innertube-player'}
+    meta = build_meta(v, ctx) if (res is not None or (errs and ':nosubs:' in errs[-1])) else None
     if res is None and pname and errs and ':gone:' in errs[-1]:
         json.dump({'gone': True, 'by': pname, 'reason': errs[-1], 'at': time.strftime('%Y-%m-%d')}, open(d + '/nosubs.json', 'w'), ensure_ascii=False); failed.pop(v, None)
         print('GONE  %s (%s)' % (v, errs[-1][:80]), flush=True); return 'gone'
@@ -370,7 +407,7 @@ def process(v, k):
         return ('fail', errs)
     rows, info = res; info['via'] = pname
     if meta: meta['captured_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()); meta['queue'] = src.get(v); json.dump(meta, open(d + '/meta.json', 'w'), ensure_ascii=False, indent=1)
-    cres, cname, cerrs = run_chain(CP, k, v, ctx)
+    cres, cname, cerrs = run_chain(CP, 0, v, ctx)   # 댓글은 고정 우선순위(ycd → Invidious → Data API)
     cs, csrc = (cres if cres else ([], 'fail:' + ' | '.join(e[:50] for e in cerrs[:3])))
     json.dump({'source': csrc, 'provider': cname, 'count': len(cs), 'items': cs}, open(d + '/comments.json', 'w'), ensure_ascii=False, indent=1)
     try:
@@ -415,7 +452,9 @@ for n, p in pstats.items():
     t = p.get('ok', 0) + p.get('fail', 0); p['rate'] = round(p.get('ok', 0) / t, 3) if t else None
 json.dump(failed, open(OUT + '/_state/failed.json', 'w'), ensure_ascii=False, indent=1)
 json.dump(pstats, open(OUT + '/_state/provider_stats.json', 'w'), ensure_ascii=False, indent=1)
-summary = {'run': RUN, 'at': time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()), 'n_target': len(ids), 'result': res_count,
+json.dump(usage, open(OUT + '/_state/dataapi_usage.json', 'w'), ensure_ascii=False, indent=1)
+print('Data API 사용(쿼터일 %s): %d / 상한 %d 유닛' % (usage['day'], usage['units'], CAP))
+summary = {'run': RUN, 'dataapi_units_today': usage['units'], 'at': time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()), 'n_target': len(ids), 'result': res_count,
            'left_main_before': left_main, 'left_with_hits_before': left_all, 'providers': run_stat, 'order_transcript': [n for n, _ in TP], 'order_comments': [n for n, _ in CP],
            'elapsed_s': round(time.time() - T_START)}
 json.dump(summary, open(OUT + '/_state/runs/%s.json' % RUN, 'w'), ensure_ascii=False, indent=1)
