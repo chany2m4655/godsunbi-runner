@@ -45,6 +45,7 @@ jobs:
         with:
           path: .runner
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+      - run: python -m pip install -q numpy || true  # apidub 묶음 화자 섞임 검사(voice_mix_check, 없으면 검사만 생략)
       - name: 조각 캐시 복원 (암호화본)
         uses: actions/cache/restore@v4
         with:
