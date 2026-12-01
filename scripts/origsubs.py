@@ -32,17 +32,21 @@ def from_json3(body):
         if t: rows.append((e.get('tStartMs', 0), t))
     return rows
 def from_vtt(body):
-    # 유튜브 자동자막 VTT 는 롤업(앞 줄 반복) 형식: 단어 타이밍 태그(<c>)가 있는 줄만 새 말이다.
-    blks = body.split('\n\n'); roll = '<c>' in body
-    rows = []
-    for blk in blks:
-        m = re.search(r'(\d+):(\d+):(\d+)\.(\d+) -->', blk)
+    # 유튜브 자동자막 VTT 는 롤업 형식: 각 큐의 마지막 줄이 새 말, 10ms 짜리 큐는 직전 줄 고정용(건너뜀).
+    roll = '<c>' in body; rows = []
+    for blk in body.split('\n\n'):
+        m = re.search(r'(\d+):(\d+):(\d+)\.(\d+) --> (\d+):(\d+):(\d+)\.(\d+)', blk)
         if not m: continue
-        ms = ((int(m[1]) * 60 + int(m[2])) * 60 + int(m[3])) * 1000 + int(m[4])
-        lines = blk.split('\n')[1:]
-        if roll: lines = [x for x in lines if '<c>' in x or re.search(r'<\d\d:\d\d', x)]
-        t = ' '.join(html.unescape(re.sub(r'<[^>]+>', '', x)).strip() for x in lines).strip()
-        if t and (not rows or t != rows[-1][1]): rows.append((ms, t))
+        g = [int(x) for x in m.groups()]
+        ms = ((g[0] * 60 + g[1]) * 60 + g[2]) * 1000 + g[3]; me = ((g[4] * 60 + g[5]) * 60 + g[6]) * 1000 + g[7]
+        lines = [html.unescape(re.sub(r'<[^>]+>', '', x)).strip() for x in blk.split('\n')[1:]]
+        lines = [x for x in lines if x]
+        if not lines: continue
+        if roll:
+            if me - ms <= 20: continue
+            t = lines[-1]
+        else: t = ' '.join(lines)
+        if not rows or t != rows[-1][1]: rows.append((ms, t))
     return rows
 def transcript(v):
     log = []
