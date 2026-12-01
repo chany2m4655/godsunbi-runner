@@ -50,7 +50,7 @@ def transcript(v):
     log = []
     for a in range(8):
         try:
-            r = S.get(W, params={'v': v, 'tries': 1}, timeout=60); d = r.json()
+            r = S.get(W, params={'v': v, 'tries': 2}, timeout=60); d = r.json()
             if d.get('ok'):
                 return from_json3(d['body']), {'via': 'cf-worker', 'client': d.get('client'), 'lang': d.get('lang'), 'kind': d.get('kind'), 'calls': a + 1}, d
             if d.get('nosubs'): return None, {'nosubs': True, 'langs': d.get('langs')}, d
@@ -133,10 +133,12 @@ def rule_stats(rows, dur):
 ok = 0
 for v in ids:
     d = '%s/%s' % (OUT, v); os.makedirs(d, exist_ok=True); t0 = time.time()
-    rows, info, wd = transcript(v)
-    meta = None
-    try: meta = dataapi_meta(v)
+    meta = None; apiok = False
+    try: meta = dataapi_meta(v); apiok = bool(KEY)
     except Exception as e: print('  meta 실패', e)
+    if apiok and not meta:
+        json.dump({'gone': True, 'at': time.strftime('%Y-%m-%d')}, open(d + '/nosubs.json', 'w')); print('GONE %s 삭제·비공개 영상(Data API 항목 없음)' % v, flush=True); continue
+    rows, info, wd = transcript(v)
     if not meta and wd and wd.get('meta'):
         m = wd['meta']; meta = {'id': v, 'title': m.get('title'), 'channel': m.get('author'), 'channel_id': m.get('channelId'), 'duration': int(m.get('lengthSeconds') or 0), 'view_count': int(m.get('viewCount') or 0), 'description': m.get('shortDescription'), 'source': 'innertube-player'}
     if meta: meta['captured_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()); json.dump(meta, open(d + '/meta.json', 'w'), ensure_ascii=False, indent=1)
