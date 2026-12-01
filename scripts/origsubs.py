@@ -48,7 +48,7 @@ def from_vtt(body):
     return out
 def transcript(v):
     log = []
-    for a in range(8):
+    for a in range(int(os.environ.get('WORKER_TRIES', '3'))):
         try:
             r = S.get(W, params={'v': v, 'tries': 2}, timeout=60); d = r.json()
             if d.get('ok'):
@@ -102,18 +102,32 @@ def comments(v):
             if len(cs) >= 100: break
         return cs, 'youtube-comment-downloader(popular)'
     except Exception as e: return [], 'fail:' + str(e)[:80]
+def inv_storyboard(v):
+    # Invidious /api/v1/videos 의 storyboards[].templateUrl (i.ytimg.com 서명 URL, $M=페이지)
+    for h in INV:
+        try:
+            sb = S.get('https://%s/api/v1/videos/%s' % (h, v), params={'fields': 'storyboards'}, timeout=30).json().get('storyboards') or []
+            sb = [x for x in sb if x.get('templateUrl', '').startswith('https://i.ytimg.com')]
+            if sb: return max(sb, key=lambda x: x.get('width', 0))
+        except Exception: pass
+    return None
 def frames(v, spec, dur, d):
     n = 0
     try:
         from PIL import Image
-        p = spec.split('|'); base = p[0]; L = len(p) - 2
-        w, h, cnt, cols, rows, iv, name, sigh = p[-1].split('#'); w, h, cnt, cols, rows, iv = map(int, (w, h, cnt, cols, rows, iv))
+        if isinstance(spec, dict):  # Invidious 형식
+            tpl = spec['templateUrl']; w, h, cnt, cols, rows, iv = (int(spec[k]) for k in ('width', 'height', 'count', 'storyboardWidth', 'storyboardHeight', 'interval'))
+            mk = lambda pg: tpl.replace('$M', str(pg))
+        else:
+            p = spec.split('|'); base = p[0]; L = len(p) - 2
+            w, h, cnt, cols, rows, iv, name, sigh = p[-1].split('#'); w, h, cnt, cols, rows, iv = map(int, (w, h, cnt, cols, rows, iv))
+            mk = lambda pg: base.replace('$L', str(L)).replace('$N', name.replace('$M', str(pg))) + '&sigh=' + sigh
         per = cols * rows; pages = {}
         for k, f in enumerate([.1, .3, .5, .75, .95], 1):
             idx = min(cnt - 1, int(dur * f * 1000 / iv)) if iv else int(cnt * f)
             pg, cell = divmod(idx, per)
             if pg not in pages:
-                u = base.replace('$L', str(L)).replace('$N', name.replace('$M', str(pg))) + '&sigh=' + sigh
+                u = mk(pg)
                 pages[pg] = Image.open(io.BytesIO(S.get(u, timeout=30).content)).convert('RGB')
             im = pages[pg]; x, y = cell % cols * w, cell // cols * h
             im.crop((x, y, x + w, y + h)).save('%s/f%d.jpg' % (d, k), quality=92); n += 1
@@ -150,7 +164,8 @@ for v in ids:
         open(d + '/thumb.jpg', 'wb').write(r.content)
     except Exception: pass
     dur = (meta or {}).get('duration') or 0
-    nf = frames(v, wd['storyboard'], dur, d) if wd and wd.get('storyboard') and dur else 0
+    spec = (wd or {}).get('storyboard') or inv_storyboard(v)
+    nf = frames(v, spec, dur, d) if spec and dur else 0
     if rows:
         with open(d + '/transcript.ko.txt', 'w') as f:
             f.write('# %s | %s | 자막:%s(%s) via %s\n' % (v, (meta or {}).get('title', ''), info.get('lang'), info.get('kind'), info.get('via')))

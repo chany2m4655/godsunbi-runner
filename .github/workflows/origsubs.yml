@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with: {persist-credentials: false}   # 이 저장소 토큰이 비공개 godsunbi 접근을 가리지 않게
       - uses: actions/checkout@v4
         with:
           repository: chany2m4655/godsunbi
