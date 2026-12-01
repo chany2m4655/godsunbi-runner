@@ -8,7 +8,14 @@ if [ ! -d "$SRC" ] || [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then echo "산출물
 URL="https://x-access-token:${GH_PAT}@github.com/chany2m4655/godsunbi.git"
 W="${RUNNER_TEMP:-/tmp}/out-$BR"; rm -rf "$W"
 if git ls-remote --exit-code --heads "$URL" "$BR" >/dev/null 2>&1; then
-  git clone -q --depth 1 --branch "$BR" "$URL" "$W"
+  ok=0
+  for i in 1 2 3; do
+    rm -rf "$W"; git clone -q --depth 1 --branch "$BR" "$URL" "$W" && git -C "$W" rev-parse -q --verify HEAD >/dev/null && { ok=1; break; }
+    # 대체 경로: init + fetch (clone 이 'could not parse HEAD' 로 깨질 때)
+    rm -rf "$W"; git init -q "$W" && git -C "$W" remote add origin "$URL" && git -C "$W" fetch -q --depth 1 origin "$BR" && git -C "$W" checkout -q -b "$BR" FETCH_HEAD && { ok=1; break; }
+    echo "브랜치 받기 재시도 $i"; sleep $((5*i))
+  done
+  [ "$ok" = 1 ] || { echo "::error::브랜치 $BR 받기 실패"; exit 1; }
 else
   git init -q "$W"; git -C "$W" checkout -q --orphan "$BR"; git -C "$W" remote add origin "$URL"
 fi

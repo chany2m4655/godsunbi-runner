@@ -97,6 +97,7 @@ def parse_any(b):
 
 class NoSubs(Exception): pass
 class Gone(Exception): pass
+class LoginReq(Exception): pass   # 이 편만 로그인 요구(비공개·연령제한 의심) — 공급자 탓으로 세지 않음
 
 # ---------- 공급자 ----------
 def w_url(i): return WORKERS[i % len(WORKERS)]
@@ -112,6 +113,7 @@ def prov_worker(wi, clients):
         sts = d.get('sts') or []
         if sts and all(x.get('status') == 'ERROR' for x in sts) and re.search(r'삭제|없는|존재하지|unavailable|removed|terminated|비공개|private', ' '.join(x.get('reason', '') for x in sts)):
             raise Gone(sts[0].get('reason'))
+        if sts and all(x.get('status') == 'LOGIN_REQUIRED' for x in sts): raise LoginReq('LOGIN_REQUIRED ' + (sts[0].get('reason') or '')[:40])
         raise Exception(str((d.get('log') or ['?'])[-1])[:120])
     return f
 def inv_get(host, path, via, params=None, timeout=25):
@@ -216,11 +218,12 @@ print('자막 공급자 %d개:' % len(TP), ' → '.join(n for n, _ in TP), flush
 
 # ---------- 공급자 성적 ----------
 run_stat = {}   # 이번 실행: name -> {ok, fail, nosub, consec, skipped, sec}
-def rs(name): return run_stat.setdefault(name, {'ok': 0, 'fail': 0, 'nosub': 0, 'consec': 0, 'skipped': 0, 'sec': 0.0, 'last_err': ''})
+def rs(name): return run_stat.setdefault(name, {'ok': 0, 'fail': 0, 'nosub': 0, 'login': 0, 'consec': 0, 'skipped': 0, 'sec': 0.0, 'last_err': ''})
 def mark(name, kind, sec, err=''):
     r = rs(name); r['sec'] += sec
     p = pstats.setdefault(name, {'ok': 0, 'fail': 0, 'nosub': 0, 'consec_fail': 0})
     if kind == 'ok': r['ok'] += 1; r['consec'] = 0; p['ok'] += 1; p['consec_fail'] = 0; p['last_ok'] = time.strftime('%Y-%m-%d %H:%M')
+    elif kind == 'login': r['login'] += 1; p['login'] = p.get('login', 0) + 1
     elif kind == 'nosub': r['nosub'] += 1; r['consec'] = 0; p['nosub'] = p.get('nosub', 0) + 1; p['consec_fail'] = 0
     else:
         r['fail'] += 1; r['consec'] += 1; r['last_err'] = err; p['fail'] += 1; p['consec_fail'] = p.get('consec_fail', 0) + 1
@@ -229,14 +232,17 @@ def alive(name): return rs(name)['consec'] < 3
 
 def run_chain(chain, k, v, ctx):
     order = chain[k % len(chain):] + chain[:k % len(chain)]
-    errs = []
+    errs = []; logins = 0
     for name, fn in order:
         if not alive(name): rs(name)['skipped'] += 1; continue
+        if logins >= 2 and name.startswith('w'): continue   # 워커 2곳이 같은 편에 로그인 요구 → 남은 워커는 이 편 생략
         t0 = time.time()
         try:
             res = fn(v, ctx); mark(name, 'ok', time.time() - t0); return res, name, errs
         except NoSubs as e:
             mark(name, 'nosub', time.time() - t0); return None, name, errs + ['%s:nosubs:%s' % (name, e)]
+        except LoginReq as e:
+            mark(name, 'login', time.time() - t0); logins += 1; errs.append('%s:login:%s' % (name, e)); continue
         except Gone as e:
             mark(name, 'nosub', time.time() - t0); return None, name, errs + ['%s:gone:%s' % (name, e)]
         except Exception as e:
@@ -401,6 +407,17 @@ def process(v, k):
         json.dump({'nosubs': True, 'by': pname, 'detail': errs[-1]}, open(d + '/nosubs.json', 'w'), ensure_ascii=False)
         if meta: json.dump(meta, open(d + '/meta.json', 'w'), ensure_ascii=False, indent=1)
         print('NOSUB %s (%s)' % (v, errs[-1][:100]), flush=True); failed.pop(v, None); return 'nosub'
+    if res is None and KEY and any(':login:' in e for e in errs):
+        # 로그인 요구만 나온 편: Data API 1유닛으로 삭제·비공개 확인(상한 안에서)
+        try:
+            spend(1)
+            r = S.get('https://www.googleapis.com/youtube/v3/videos', params={'part': 'id', 'id': v, 'key': KEY}, timeout=30).json()
+            if 'error' in r:
+                if 'quota' in json.dumps(r['error']).lower(): QUOTA['dead'] = True
+            elif not r.get('items'):
+                json.dump({'gone': True, 'by': 'data-api(비공개·삭제 확인)', 'reason': errs[-1], 'at': time.strftime('%Y-%m-%d')}, open(d + '/nosubs.json', 'w'), ensure_ascii=False); failed.pop(v, None)
+                print('GONE  %s (로그인 요구 + Data API 항목 없음 → 비공개·삭제)' % v, flush=True); return 'gone'
+        except Exception as e: errs.append('gonecheck:' + str(e)[:60])
     if res is None:
         import shutil; shutil.rmtree(d, ignore_errors=True)
         print('FAIL  %s 공급자 %d곳 실패: %s' % (v, len(errs), ' | '.join(e[:60] for e in errs[:4])), flush=True)
@@ -459,7 +476,7 @@ summary = {'run': RUN, 'dataapi_units_today': usage['units'], 'at': time.strftim
            'elapsed_s': round(time.time() - T_START)}
 json.dump(summary, open(OUT + '/_state/runs/%s.json' % RUN, 'w'), ensure_ascii=False, indent=1)
 print('\n=== 결과: %s / 대상 %d편, %.0f초 ===' % (res_count, len(ids), time.time() - T_START))
-print('%-34s %4s %4s %5s %5s %6s  %s' % ('공급자', '성공', '실패', '자막X', '건너뜀', '평균초', '마지막 오류'))
+print('%-34s %4s %4s %5s %5s %5s %6s  %s' % ('공급자', '성공', '실패', '자막X', '로그인', '건너뜀', '평균초', '마지막 오류'))
 for n, r in run_stat.items():
-    tot = r['ok'] + r['fail'] + r['nosub']
-    print('%-34s %4d %4d %5d %5d %6.1f  %s' % (n, r['ok'], r['fail'], r['nosub'], r['skipped'], r['sec'] / tot if tot else 0, r['last_err'][:70]))
+    tot = r['ok'] + r['fail'] + r['nosub'] + r['login']
+    print('%-34s %4d %4d %5d %5d %5d %6.1f  %s' % (n, r['ok'], r['fail'], r['nosub'], r['login'], r['skipped'], r['sec'] / tot if tot else 0, r['last_err'][:70]))

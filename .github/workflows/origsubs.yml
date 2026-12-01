@@ -13,6 +13,7 @@ on:
     inputs:
       n: {description: "이번에 처리할 편 수 (auto = 40~100 무작위)", required: true, default: "auto"}
       list: {description: "godsunbi 안 ID 목록 파일", required: true, default: "origsubs/ids.txt"}
+      test: {description: "시험 실행(true면 어떤 실패도 exit 0 — 메일 알림 없음, 요약만 로그)", required: false, default: "false"}
 permissions: {contents: read}
 concurrency: {group: godsunbi-origsubs, cancel-in-progress: false}
 jobs:
@@ -47,6 +48,8 @@ jobs:
           cp "$GITHUB_WORKSPACE/scripts/ytjs_tr.mjs" /tmp/ytjs/ 2>/dev/null || true
       - run: pip install -q requests pillow
       - name: 수집
+        id: collect
+        continue-on-error: true
         env:
           YT_API_KEY: "${{ secrets.YT_API_KEY }}"
           YTJS_DIR: /tmp/ytjs
@@ -58,6 +61,27 @@ jobs:
           if [ -s priv/origsubs/workers.txt ]; then export SUBS_WORKERS=$(grep -v '^#' priv/origsubs/workers.txt | paste -sd, -); fi
           python3 scripts/origsubs.py "priv/${{ inputs.list || 'origsubs/ids.txt' }}" done "${{ inputs.n || 'auto' }}" priv
       - name: 저장 (→ godsunbi 'orig-out' 브랜치, 공개 아티팩트 없음)
+        id: save
         if: always()
+        continue-on-error: true
         env: {GH_PAT: "${{ secrets.PRIVATE_REPO_TOKEN }}"}
         run: bash scripts/push_out.sh orig-out out .
+      # 판정: 부분 실패(일부 편·일부 공급자 실패)는 성공으로 두고 요약만 남김. '진짜 전체 실패'만 빨간불(메일):
+      #  ① 저장 실패(수집분 유실) ② 대상 10편 이상인데 성공 0편(모든 공급자 막힘). 시험 실행(test=true)은 늘 exit 0.
+      - name: 판정
+        if: always()
+        env: {TEST: "${{ inputs.test || 'false' }}", COLLECT: "${{ steps.collect.outcome }}", SAVE: "${{ steps.save.outcome }}"}
+        run: |
+          S=$(ls out/_state/runs/*.json 2>/dev/null | head -1)
+          OK=0; NT=0
+          if [ -n "$S" ]; then OK=$(python3 -c "import json;print(json.load(open('$S'))['result']['ok'])"); NT=$(python3 -c "import json;print(json.load(open('$S'))['n_target'])"); fi
+          echo "요약: 수집=$COLLECT 저장=$SAVE 성공=$OK/대상=$NT 시험=$TEST" | tee -a "$GITHUB_STEP_SUMMARY"
+          BAD=""
+          [ "$SAVE" = "failure" ] && BAD="저장 실패(수집분 유실)"
+          [ "$NT" -ge 10 ] && [ "$OK" -eq 0 ] && BAD="$BAD 성공 0편(모든 공급자 막힘)"
+          [ "$COLLECT" = "failure" ] && [ -z "$S" ] && BAD="$BAD 수집 스크립트 중단"
+          if [ -n "$BAD" ]; then
+            if [ "$TEST" = "true" ]; then echo "::warning::시험 실행이라 실패로 표시하지 않음: $BAD"; exit 0; fi
+            echo "::error::$BAD"; exit 1
+          fi
+          echo "정상(부분 실패 포함 가능)"
