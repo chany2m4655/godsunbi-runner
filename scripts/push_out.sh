@@ -21,7 +21,8 @@ else
 fi
 mkdir -p "$W/$DEST"; cp -r "$SRC"/. "$W/$DEST/"
 # GitHub 100MB 제한: 95MB 넘는 파일은 90MB 조각으로 (cat f.part* > f 로 복원)
-find "$W/$DEST" -type f -size +95M -print0 | while IFS= read -r -d '' f; do split -b 90m -d "$f" "$f.part"; rm -f "$f"; done
+# .git 안(팩 파일)은 제외 — 저장소 팩이 95MB를 넘으면 쪼개져 "could not parse HEAD"로 깨지던 원인(2026-12-01)
+find "$W/$DEST" -path "*/.git" -prune -o -type f -size +95M -print0 | while IFS= read -r -d '' f; do split -b 90m -d "$f" "$f.part"; rm -f "$f"; done
 cd "$W"
 git config user.name "godsunbi-runner"; git config user.email "6102799+chany2m4655@users.noreply.github.com"
 git add -A
