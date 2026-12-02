@@ -75,7 +75,7 @@ jobs:
           GEMINI_API_KEY_6: ${{ secrets.GEMINI_API_KEY_6 }}
           GEMINI_API_KEY_7: ${{ secrets.GEMINI_API_KEY_7 }}
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
-          GEMINI_API_KEYS_FREE: ${{ secrets.GEMINI_API_KEYS_FREE }}
+          GEMINI_API_KEYS_FREE: ${{ secrets.GEMINI_API_KEYS_FREE }},${{ secrets.GEMINI_API_KEYS_FREE2 }}
           GEMINI_USAGE_PATH: ${{ github.workspace }}/apidub_usage.json
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ENGINE: ${{ inputs.engine }}
