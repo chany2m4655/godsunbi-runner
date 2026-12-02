@@ -36,7 +36,7 @@ jobs:
           git add hot/radar.json bench/marks.json bookmarks/bookmarks.json
           git diff --cached --quiet && echo NOCHG=1 >> $GITHUB_ENV && exit 0
           git commit -m "레이더 $(TZ=Asia/Seoul date '+%m/%d %H:%M')"
-          for i in 1 2 3; do git pull --rebase -q && git push -q && break; sleep 5; done
+          for i in 1 2 3; do git pull --rebase --autostash -q && git push -q && break; sleep 5; done
       - name: Cloudflare Pages 배포 (초안·대본 원본 제외)
         if: env.SKIP != '1' && env.NOCHG != '1'
         env:

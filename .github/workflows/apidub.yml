@@ -112,7 +112,7 @@ jobs:
         run: |
           git config user.name hark-bot; git config user.email bot@users.noreply.github.com
           git add apidub/voices_*.json 2>/dev/null || true
-          git diff --cached --quiet || (git commit -m "apidub: voice ids" && git pull --rebase && git push)
+          git diff --cached --quiet || (git commit -m "apidub: voice ids" && git pull --rebase --autostash && git push)
       - name: 결과 저장 (→ godsunbi 'apidub-out' 브랜치, 공개 아티팩트 없음)
         if: always()
         env: {GH_PAT: "${{ secrets.PRIVATE_REPO_TOKEN }}"}

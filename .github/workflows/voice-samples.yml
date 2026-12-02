@@ -39,7 +39,7 @@ jobs:
           git add voices/gemini
           git diff --cached --quiet && exit 0
           git commit -m "voices: Gemini 샘플"
-          for i in 1 2 3; do git pull --rebase && git push && break; sleep 5; done
+          for i in 1 2 3; do git pull --rebase --autostash && git push && break; sleep 5; done
       - name: Cloudflare Pages 배포 (초안·대본 원본 제외)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

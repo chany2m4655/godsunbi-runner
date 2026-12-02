@@ -43,4 +43,4 @@ jobs:
           git add perf/ytdata perf/analytics.json perf/reach.json 2>/dev/null || true
           git diff --cached --quiet && exit 0
           git commit -m "노출·CTR 수집 $(TZ=Asia/Seoul date '+%m/%d %H:%M')"
-          for i in 1 2 3; do git pull --rebase -q && git push -q && break; sleep 5; done
+          for i in 1 2 3; do git pull --rebase --autostash -q && git push -q && break; sleep 5; done

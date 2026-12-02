@@ -27,4 +27,4 @@ jobs:
       - run: |
           git config user.name hark-bot; git config user.email bot@users.noreply.github.com
           git add voices/gemini/narr; git diff --cached --quiet && exit 0
-          git commit -m "voices: 제미나이 내레이터 오디션"; for i in 1 2 3; do git pull --rebase && git push && break; sleep 5; done
+          git commit -m "voices: 제미나이 내레이터 오디션"; for i in 1 2 3; do git pull --rebase --autostash && git push && break; sleep 5; done

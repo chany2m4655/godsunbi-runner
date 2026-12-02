@@ -57,7 +57,7 @@ jobs:
           git add trend/phylo.json trend/data.json newhit/data.json pipe/yadam/phylo/hits.json pipe/yadam/phylo/lines_out.json pipe/yadam/follow/phash.json pipe/yadam/follow/lum_top.json pipe/yadam/newhit
           git diff --cached --quiet && { echo "변경 없음"; exit 0; }
           git commit -q -m "흥행 계보 자동 갱신 $(TZ=Asia/Seoul date '+%m/%d %H:%M')"
-          for i in 1 2 3; do if git pull --rebase -X theirs -q; then git push -q && break; else git rebase --abort || true; fi; sleep 5; done
+          for i in 1 2 3; do if git pull --rebase --autostash -X theirs -q; then git push -q && OK=1 && break; else git rebase --abort || true; fi; sleep 5; done; [ "${OK:-}" = 1 ] || { echo "::error::push 실패 — 수집분이 저장되지 않음"; exit 1; }
       - name: Cloudflare Pages 배포
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

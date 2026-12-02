@@ -78,7 +78,7 @@ jobs:
           git diff --cached --quiet && exit 0
           git commit -m "떡상 수집 $(TZ=Asia/Seoul date '+%m/%d %H:%M')"
           # 11/30: 다른 작업이 같은 데이터 파일을 동시에 push하면 rebase 충돌로 커밋이 날아가고 충돌 표시가 남은 채 배포되던 문제 → 충돌은 이번 수집값 우선(-X theirs), 그래도 실패하면 rebase 취소
-          for i in 1 2 3; do if git pull --rebase -X theirs -q; then git push -q && break; else git rebase --abort || true; fi; sleep 5; done
+          for i in 1 2 3; do if git pull --rebase --autostash -X theirs -q; then git push -q && OK=1 && break; else git rebase --abort || true; fi; sleep 5; done; [ "${OK:-}" = 1 ] || { echo "::error::push 실패 — 수집분이 저장되지 않음"; exit 1; }
       - name: Cloudflare Pages 배포 (초안·대본 원본 제외)
         if: env.SKIP != '1'
         env:

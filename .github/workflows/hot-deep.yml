@@ -53,4 +53,4 @@ jobs:
           git add hot/db hot/factors.json hot/lineage.json lab/history.json lab/hits_auto.json shorts/data.json
           git diff --cached --quiet && exit 0
           git commit -m "떡상 심층 $(TZ=Asia/Seoul date '+%m/%d %H:%M')"
-          for i in 1 2 3; do git pull --rebase -q && git push -q && break; sleep 5; done
+          for i in 1 2 3; do if git pull --rebase --autostash -X theirs -q; then git push -q && OK=1 && break; else git rebase --abort || true; fi; sleep 5; done; [ "${OK:-}" = 1 ] || { echo "::error::push 실패 — 수집분이 저장되지 않음"; exit 1; }
