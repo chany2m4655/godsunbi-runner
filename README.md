@@ -11,10 +11,15 @@
 
 | 워크플로 | 하는 일 | 실행 |
 |---|---|---|
-| `hot.yml` | 떡상 수집·레이더·성과 + 배포 | 매일 KST 06·10·14·18·22시 |
-| `hot-deep.yml` | 떡상 심층(자막·화풍) | 매일 KST 06:40 |
+| `hot.yml` | 떡상 수집·레이더·성과 + 배포 | cron-job.org 계정2: 매일 KST 06·10·14·18·22시 |
+| `hot-deep.yml` | 떡상 심층 | cron-job.org 계정2: 06:40 |
+| `origsubs.yml` | 원본 자막·댓글 순환 수집 | cron-job.org 계정2: 01:20·07:20·13:20·19:20 |
+| `trend.yml` | 📈 흥행 계보·🌱 신규흥행 갱신 + 배포 | cron-job.org 계정1: 05:10 |
+| `yt-reach.yml` | 노출·CTR 수집 | cron-job.org 계정1: 04:10 |
 | `perf.yml` | 성과 수집 수동 백업 + 배포 | 수동 |
 | `deploy.yml` | godsunbi.pages.dev 배포 | 수동 |
 | `merge.yml` | 스튜디오 #merge 탭 합치기 | 스튜디오가 dispatch |
 | `apidub.yml` | API 더빙 (⚠ 유료 키) | 수동, 허락 후에만 |
 | 그 밖 | hot-fast · studio · linetest · voice-samples · narr-audition · whisper-check · lipsync-run · origdl · origprobe · shortsdl · perf-worker · subs-worker | 수동 |
+
+※ GitHub 자체 schedule(cron)은 쓰지 않는다(사용자 2026-12-02). 모든 정시 실행은 cron-job.org 작업이 workflow_dispatch API를 호출.

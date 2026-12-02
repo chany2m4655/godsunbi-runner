@@ -1,8 +1,7 @@
 # 2026-11-30: 우리 두 채널 노출·CTR·유지율·트래픽 자동 수집 (YouTube Reporting/Analytics API, 무료, 읽기 전용 스코프)
 name: 노출·CTR 수집 (Reporting API)
 on:
-  schedule:
-    - cron: "10 19 * * *"   # 매일 04:10 KST
+  # 실행 시각: cron-job.org 계정1(chany2m4655) 작업 8990424 — 매일 04:10 KST (12/02 GitHub schedule 제거)
   workflow_dispatch:
 permissions:
   contents: read

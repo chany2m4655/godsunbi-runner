@@ -7,8 +7,7 @@
 # 트리거: 하루 4회 schedule(KST 01:20·07:20·13:20·19:20) + workflow_dispatch
 name: origsubs
 on:
-  schedule:
-    - cron: "20 16,22,4,10 * * *"
+  # 실행 시각: cron-job.org 계정2(tenriai4u) 작업 8990428 — 매일 01:20·07:20·13:20·19:20 KST (12/02 GitHub schedule 제거)
   workflow_dispatch:
     inputs:
       n: {description: "이번에 처리할 편 수 (auto = 40~100 무작위)", required: true, default: "auto"}
