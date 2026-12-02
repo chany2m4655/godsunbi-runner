@@ -3,8 +3,7 @@
 # 새 줄기 이름 붙이기(판단)만 Hark가 lines_out.json 수정 후 이 워크플로를 수동 실행.
 name: 흥행 계보 갱신
 on:
-  schedule:
-    - cron: "10 20 * * *"   # 매일 05:10 KST (06시 떡상 수집 전)
+  # 실행 시각은 cron-job.org(계정1 chany2m4655)가 매일 05:10 KST에 dispatch (사용자 12/02 "깃허브 자동 말고 크론잡")
   workflow_dispatch:
 permissions:
   contents: read   # 쓰기는 PRIVATE_REPO_TOKEN 으로 godsunbi 에
