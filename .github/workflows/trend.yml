@@ -1,0 +1,65 @@
+# 2026-12-02: 📈 흥행 계보·🌱 신규흥행 무인 갱신 (Hark 예약 작업 '흥행 계보 갱신 월·목'의 코드 부분을 옮김)
+# 절차 = godsunbi pipe/yadam/phylo/UPDATE.md 3·4단계 그대로. 무료만: innertube(채널 최근 35일) + YouTube Data API(약 100유닛). 유료·LLM 0.
+# 새 줄기 이름 붙이기(판단)만 Hark가 lines_out.json 수정 후 이 워크플로를 수동 실행.
+name: 흥행 계보 갱신
+on:
+  schedule:
+    - cron: "10 20 * * *"   # 매일 05:10 KST (06시 떡상 수집 전)
+  workflow_dispatch:
+permissions:
+  contents: read   # 쓰기는 PRIVATE_REPO_TOKEN 으로 godsunbi 에
+concurrency:
+  group: godsunbi-trend
+  cancel-in-progress: false
+jobs:
+  trend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: chany2m4655/godsunbi
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          path: .runner
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pillow imagehash
+      - name: 게시일 캐시 이어받기 (커밋 안 함)
+        uses: actions/cache@v4
+        with:
+          path: pipe/yadam/datefix/cache.json
+          key: ytmeta-${{ github.run_id }}
+          restore-keys: ytmeta-
+      - name: 경로 맞추기 (샌드박스와 같은 절대경로)
+        run: |
+          sudo mkdir -p /workspace/work && sudo chown "$USER" /workspace/work
+          ln -s "$GITHUB_WORKSPACE/pipe/yadam" /workspace/work/yadam
+          ln -s "$GITHUB_WORKSPACE" /workspace/work/godsunbi
+      - name: 수집·계통도·계보·신규흥행
+        env:
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          TREND_TL: "1500"
+        run: |
+          if [ -z "$YT_API_KEY" ]; then echo "::error::secret YT_API_KEY 없음"; exit 1; fi
+          cd /workspace/work/yadam/phylo
+          python3 collect_recent.py 0 300; python3 collect_recent.py 300 600; python3 collect_recent.py 600 900
+          python3 refresh_hits.py
+          python3 classify_new.py
+          python3 phylo_build.py
+          cd ../trend_site
+          for i in 1 2 3; do python3 build_trend.py && break; done
+          cd ../newhit && python3 build_v2.py
+      - name: 커밋
+        run: |
+          git config user.name "trend-bot"; git config user.email "trend-bot@users.noreply.github.com"
+          git add trend/phylo.json trend/data.json newhit/data.json pipe/yadam/phylo/hits.json pipe/yadam/phylo/lines_out.json pipe/yadam/follow/phash.json pipe/yadam/follow/lum_top.json pipe/yadam/newhit
+          git diff --cached --quiet && { echo "변경 없음"; exit 0; }
+          git commit -q -m "흥행 계보 자동 갱신 $(TZ=Asia/Seoul date '+%m/%d %H:%M')"
+          for i in 1 2 3; do if git pull --rebase -X theirs -q; then git push -q && break; else git rebase --abort || true; fi; sleep 5; done
+      - name: Cloudflare Pages 배포
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash .runner/scripts/deploy.sh "$GITHUB_WORKSPACE"

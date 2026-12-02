@@ -27,3 +27,4 @@ __pycache__
 /tools
 /perf/worker
 /subs-worker
+/pipe
