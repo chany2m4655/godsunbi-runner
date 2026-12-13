@@ -18,6 +18,14 @@ on:
       redesign: {description: "디자인 보이스 키 소진 시 다른 프로젝트에 사본 디자인 (0/1)", required: false, default: "0"}
       mode: {description: "효율화: dlg(기본, 요청 280 넘으면 mix로 자동)/mix/legacy(옛 방식)", required: false, default: ""}
       tier: {description: "flex(기본, 50% 할인)/standard", required: false, default: ""}
+      onlykey: {description: "이 시크릿 변수 하나만 사용(예 GEMINI_API_KEY_3), 빈칸=키 풀 전체", required: false, default: ""}
+      narr_merge: {description: "내레이션 묶음 글자(0=모드 기본, 99999=섹션당 한 덩어리)", required: false, default: "0"}
+      max_req: {description: "요청 계획 상한(0=기본 280)", required: false, default: "0"}
+      hard_cap: {description: "실제 API HTTP 요청 총 상한(재시도 포함, 0=없음)", required: false, default: "0"}
+      sec_split: {description: "1=내레이션 덩어리 속삭임 경고 시 2→3등분 재생성", required: false, default: "0"}
+      fade_retry: {description: "내레이션 속삭임/감쇠 경고 재생성 횟수(sec_split=0일 때)", required: false, default: "2"}
+      fa: {description: "1=ElevenLabs 강제정렬 자막(유료), 0=끔", required: false, default: "1"}
+      narr_style: {description: "내레이션 style 덧붙임(빈칸=없음)", required: false, default: ""}
 permissions:
   contents: read
 concurrency:
@@ -33,7 +41,7 @@ jobs:
         run: |
           J="$GITHUB_EVENT_PATH"
           EP=$(jq -r '.inputs.ep // ""' "$J"); echo "::add-mask::$EP"
-          for k in ep sections model lite relite redo redesign mode tier; do
+          for k in ep sections model lite relite redo redesign mode tier onlykey narr_merge max_req hard_cap sec_split fade_retry narr_style fa; do
             v=$(jq -r ".inputs.$k // \"\"" "$J"); echo "IN_${k^^}=$v" >> "$GITHUB_ENV"
           done
           echo "eph=$(printf '%s' "$EP" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
@@ -83,7 +91,14 @@ jobs:
           set -o pipefail
           export GEMINI_NO_LITE=$([ "$IN_LITE" = "1" ] && echo 0 || echo 1)   # 한 편 음질 통일
           export GEMINI_REDESIGN="$IN_REDESIGN"
-          python -u apidub/apidub.py --engine "$ENGINE" --ep "$IN_EP" --sections "$IN_SECTIONS" --model "$IN_MODEL" --out out --redo "$IN_REDO" --relite "$IN_RELITE" --mode "$IN_MODE" --tier "$IN_TIER" 2>&1 \
+          if [ -n "$IN_ONLYKEY" ]; then   # 키 하나만(12/13): 나머지 키 변수는 모두 비움
+            case "$IN_ONLYKEY" in GEMINI_API_KEY|GEMINI_API_KEY_[2-7]) ;; *) echo "onlykey 값 오류"; exit 1;; esac
+            K1="${!IN_ONLYKEY}"; [ -n "$K1" ] || { echo "onlykey 시크릿 비어 있음"; exit 1; }
+            unset GEMINI_API_KEY GEMINI_API_KEY_2 GEMINI_API_KEY_3 GEMINI_API_KEY_4 GEMINI_API_KEY_5 GEMINI_API_KEY_6 GEMINI_API_KEY_7 GEMINI_API_KEYS GEMINI_API_KEYS_FREE
+            export GEMINI_API_KEY="$K1"; unset K1; echo "키 1개만 사용: $IN_ONLYKEY"
+          fi
+          export APIDUB_HARD_CAP="${IN_HARD_CAP:-0}" APIDUB_SEC_SPLIT="${IN_SEC_SPLIT:-0}" APIDUB_FADE_RETRY="${IN_FADE_RETRY:-2}" APIDUB_NARR_STYLE_ADD="$IN_NARR_STYLE"
+          python -u apidub/apidub.py --engine "$ENGINE" --ep "$IN_EP" --sections "$IN_SECTIONS" --model "$IN_MODEL" --out out --redo "$IN_REDO" --relite "$IN_RELITE" --mode "$IN_MODE" --tier "$IN_TIER" --narr-merge "${IN_NARR_MERGE:-0}" --max-req "${IN_MAX_REQ:-0}" 2>&1 \
             | sed -u -E 's/^(\s*\[(생성 )?[0-9]+\/[0-9]+\] s[0-9]+ [^(]*\([^)]*\)) .*$/\1 …/'
       - name: 장부 저장
         if: always() && hashFiles('apidub_usage.json') != ''
@@ -104,6 +119,7 @@ jobs:
           key: apidub-enc-${{ inputs.engine }}-${{ steps.in.outputs.eph }}-${{ github.run_id }}
       - name: 정확한 자막(ElevenLabs 정렬, 엔진 무관)
         continue-on-error: true
+        if: env.IN_FA != '0'
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: python -u apidub/fa_srt.py out
