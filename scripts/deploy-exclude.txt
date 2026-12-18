@@ -28,3 +28,5 @@ __pycache__
 /perf/worker
 /subs-worker
 /pipe
+# 12/19: snap CSV가 25MiB를 넘어 Pages 배포 실패 → 사이트가 안 쓰는 스냅샷 제외
+/hot/db/snap_*.csv
