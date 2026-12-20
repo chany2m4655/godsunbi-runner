@@ -275,6 +275,7 @@ def _dump(a, name, rows):
 
 def cmd_daily(a):
     aliases = list(CHANNELS) if a.all else [a.alias]
+    auth_fail = []
     for al in aliases:
         ns = argparse.Namespace(alias=al, access_token=None, start=None, end=None, video=None)
         try:
@@ -286,8 +287,15 @@ def cmd_daily(a):
             ns.video = None; cmd_traffic(ns)
         except SystemExit as e:
             print(f"[{al}] 중단: {e}", file=sys.stderr)
+            if "토큰" in str(e) or "invalid_grant" in str(e):
+                auth_fail.append(al)
         except Exception as e:
             print(f"[{al}] 오류: {e}", file=sys.stderr)
+    # 2026-12-20: 토큰 거부를 삼키지 않는다 — 커밋 단계 뒤 워크플로가 실패로 끝나도록 표시 파일을 남김
+    flag = os.environ.get("YT_AUTH_FAIL_FILE")
+    if auth_fail and flag:
+        Path(flag).write_text(" ".join(auth_fail))
+        print(f"::error::YouTube 토큰 거부(invalid_grant): {', '.join(auth_fail)} — refresh token 재발급 필요", file=sys.stderr)
 
 
 def main():

@@ -24,6 +24,7 @@ jobs:
           YT_GODSUNBI_REFRESH_TOKEN: ${{ secrets.YT_GODSUNBI_REFRESH_TOKEN }}
           YT_YADAMGOD_REFRESH_TOKEN: ${{ secrets.YT_YADAMGOD_REFRESH_TOKEN }}
           YT_STATE_DIR: perf/ytdata
+          YT_AUTH_FAIL_FILE: /tmp/yt_auth_fail
         run: |
           pip install -q requests
           python3 .runner/scripts/yt_reporting.py daily --all
@@ -43,3 +44,15 @@ jobs:
           git diff --cached --quiet && exit 0
           git commit -m "노출·CTR 수집 $(TZ=Asia/Seoul date '+%m/%d %H:%M')"
           for i in 1 2 3; do git pull --rebase --autostash -q && git push -q && break; sleep 5; done
+      - name: 토큰 거부 시 실패 처리
+        if: always()
+        env:
+          TG_TOKEN: ${{ secrets.YADAM_TG_TOKEN }}
+          TG_CHAT: ${{ secrets.YADAM_TG_CHAT }}
+        run: |
+          [ -s /tmp/yt_auth_fail ] || exit 0
+          msg="⚠️ 갓선비 성과 수집 실패: YouTube 토큰 거부($(cat /tmp/yt_auth_fail)) — refresh token 재발급 필요. $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M KST')"
+          if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ]; then
+            curl -s -o /dev/null "https://api.telegram.org/bot$TG_TOKEN/sendMessage" --data-urlencode "chat_id=$TG_CHAT" --data-urlencode "text=$msg" || true
+          fi
+          echo "::error::$msg"; exit 1
