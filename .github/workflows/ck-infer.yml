@@ -1,0 +1,37 @@
+name: ck-infer
+# 크로마키 분리 추론(하크 v7). 입력 영상은 짧은 서명 URL로 받고, 결과 alpha 는 1일 아티팩트(받은 뒤 바로 삭제).
+on:
+  workflow_dispatch:
+    inputs:
+      src_url: {description: "입력 mp4 서명 URL", required: true}
+      tag: {description: "결과 이름(예 b52)", required: true}
+      model: {description: "birefnet | rmbg", required: true, default: birefnet}
+      chunks: {description: "청크 번호 JSON 배열", required: true, default: "[0,1,2,3,4,5]"}
+      maxf: {description: "최대 프레임", required: false, default: "100000"}
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -sfL -o src.mp4 "${{ inputs.src_url }}" && ls -la src.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: "src-${{ inputs.tag }}", path: src.mp4, retention-days: 1}
+  infer:
+    needs: prep
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJSON(inputs.chunks) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: "src-${{ inputs.tag }}"}
+      - run: |
+          sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y ffmpeg zstd >/dev/null
+          pip -q install onnxruntime opencv-python-headless numpy
+          if [ "${{ inputs.model }}" = birefnet ]; then U=https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx; else U=https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model.onnx; fi
+          curl -sfL -o model_${{ inputs.model }}.onnx "$U"; nproc; free -g
+          python3 scripts/ck_infer.py ${{ inputs.model }} src.mp4 ${{ matrix.chunk }} alpha_raw_$(printf %02d ${{ matrix.chunk }}).u8 ${{ inputs.maxf }}
+          zstd -q -9 --rm alpha_raw_*.u8
+      - uses: actions/upload-artifact@v4
+        with: {name: "ck-${{ inputs.tag }}-${{ matrix.chunk }}", path: "alpha_raw_*.u8.zst", retention-days: 1, compression-level: 0}
