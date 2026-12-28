@@ -8,6 +8,7 @@ on:
       model: {description: "birefnet | rmbg", required: true, default: birefnet}
       chunks: {description: "청크 번호 JSON 배열", required: true, default: "[0,1,2,3,4,5]"}
       maxf: {description: "최대 프레임", required: false, default: "100000"}
+      per: {description: "잡 하나가 맡는 청크 수(chunks 값 j → 청크 j*per..j*per+per-1)", required: false, default: "1"}
 jobs:
   prep:
     runs-on: ubuntu-latest
@@ -18,6 +19,7 @@ jobs:
   infer:
     needs: prep
     runs-on: ubuntu-latest
+    timeout-minutes: 340
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +33,11 @@ jobs:
           pip -q install onnxruntime opencv-python-headless numpy
           if [ "${{ inputs.model }}" = birefnet ]; then U=https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx; else U=https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model.onnx; fi
           curl -sfL -o model_${{ inputs.model }}.onnx "$U"; nproc; free -g
-          python3 scripts/ck_infer.py ${{ inputs.model }} src.mp4 ${{ matrix.chunk }} alpha_raw_$(printf %02d ${{ matrix.chunk }}).u8 ${{ inputs.maxf }}
-          zstd -q -9 --rm alpha_raw_*.u8
+          PER=${{ inputs.per }}; J=${{ matrix.chunk }}
+          for c in $(seq $((J*PER)) $((J*PER+PER-1))); do
+            python3 scripts/ck_infer.py ${{ inputs.model }} src.mp4 $c alpha_raw_$(printf %03d $c).u8 ${{ inputs.maxf }} || break
+            [ -s alpha_raw_$(printf %03d $c).u8 ] || { rm -f alpha_raw_$(printf %03d $c).u8; break; }
+            zstd -q -6 --rm alpha_raw_$(printf %03d $c).u8 &
+          done; wait
       - uses: actions/upload-artifact@v4
         with: {name: "ck-${{ inputs.tag }}-${{ matrix.chunk }}", path: "alpha_raw_*.u8.zst", retention-days: 1, compression-level: 0}
