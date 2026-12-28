@@ -1,0 +1,62 @@
+name: gs26-chunk
+run-name: gs26-chunk ${{ inputs.tag }}
+# 고서책 v26b(gs26) 본편 조각 병렬 렌더 — 2026-12-28 Hark(사용자 14:53 "10분씩 병렬 만들자").
+# 오라클 A1 tools/gs26remote.py 가 조각 입력(렌더 코드·자산·timeline·효과 본편/PIP 구간)을 짧은 만료 서명 URL로 내보내고 이 워크플로를 부른다.
+# 잡마다 300프레임 조각들을 4개씩 동시에 렌더해 같은 서명 URL로 바로 올린다(PUT). 아티팩트·체크아웃 없음, 키·원본을 레포/로그에 남기지 않음.
+on:
+  workflow_dispatch:
+    inputs:
+      base: {description: "서명 URL 접두(…/ae/x26/<bid>/<exp>/<sig>)", required: true}
+      jobs: {description: 'JSON 배열 [{"g":0,"k0":0,"k1":29,"nf":17278}]', required: true}
+      par: {description: "잡 하나 동시 조각 수", required: false, default: "4"}
+      tag: {description: "실행 이름", required: true}
+permissions: {}
+jobs:
+  r:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        j: ${{ fromJSON(inputs.jobs) }}
+    steps:
+      - name: render
+        env:
+          B: ${{ inputs.base }}
+          G: ${{ matrix.j.g }}
+          K0: ${{ matrix.j.k0 }}
+          K1: ${{ matrix.j.k1 }}
+          NF: ${{ matrix.j.nf }}
+          PAR: ${{ inputs.par }}
+        run: |
+          echo "::add-mask::$B"
+          set -u; T0=$(date +%s); mkdir -p w && cd w
+          (sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y ffmpeg >/dev/null) &
+          pip -q install numpy==2.5.5 opencv-python-headless==5.1.0.95 pillow==13.0.0 >/dev/null 2>&1 &
+          curl -sfL --retry 3 "$B/common.tar" | tar x
+          curl -sfL --retry 3 -o t.json "$B/t_$G.json"
+          python3 -c "import json;d=json.load(open('t.json'));print('\n'.join(l+' '+r for l,r in d.get('_files',{}).items()))" > need.txt
+          while read l r; do curl -sfL --retry 3 -o "$l" "$B/$r" || echo "받기 실패 $l"; done < need.txt
+          [ -f head.tar ] && tar xf head.tar || true
+          cp t.json timeline.json; wait; T1=$(date +%s)
+          python3 -c "import numpy,cv2,PIL;print('lib',numpy.__version__,cv2.__version__,PIL.__version__)"; nproc; ffmpeg -version | head -1
+          cat > one.sh <<'SH'
+          k=$1; f0=$((k*300)); f1=$(( (k+1)*300 )); [ $f1 -gt $NF ] && f1=$NF
+          n=$(printf %03d $k); s=$(date +%s)
+          if F0=$f0 F1=$f1 GS_ASSETS=$PWD/assets GS_FONT=$PWD/BMEULJIRO.ttf OMP_NUM_THREADS=1 OPENCV_FOR_THREADS_NUM=1 python3 gs26_render.py s$n.mp4 > l$n.log 2>&1; then
+            curl -sf --retry 3 -T s$n.mp4 "$B/o_s$n.mp4" >/dev/null && echo "$k $(( $(date +%s)-s ))" >> done.txt || echo "$k up" >> bad.txt
+          else echo "$k rc" >> bad.txt; tail -5 l$n.log; fi
+          SH
+          export B NF; seq $K0 $((K1-1)) | xargs -P $PAR -I{} bash one.sh {}
+          T2=$(date +%s)
+          python3 - <<PY
+          import json,platform
+          d=dict(g=$G,k0=$K0,k1=$K1,setup=$T1-$T0,render=$T2-$T1,start=$T0,end=$T2,
+                 done=[l.split() for l in open('done.txt')] if __import__('os').path.exists('done.txt') else [],
+                 bad=open('bad.txt').read().split('\n') if __import__('os').path.exists('bad.txt') else [],
+                 cpu=open('/proc/cpuinfo').read().split('model name')[1].split('\n')[0].strip(': '))
+          json.dump(d,open('o.json','w'))
+          PY
+          curl -sf --retry 3 -T o.json "$B/o_g$G.json" >/dev/null
+          [ ! -s bad.txt ]
