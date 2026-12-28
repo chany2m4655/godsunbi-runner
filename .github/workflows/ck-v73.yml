@@ -44,14 +44,16 @@ jobs:
             el=$(( ($(date +%s) - T0) / 60 ))
             if [ $el -gt $BUDGET ]; then echo "$t skip(budget $el)" >> skip.txt; continue; fi
             curl -sfL --retry 3 -o u.mp4 "$B/u_$t.mp4" || { echo "$t get" >> bad.txt; continue; }
-            s0=$(date +%s)
-            if python3 ../gs/chromakey/hark/ck_unit.py --src u.mp4 --k $k --s $s --e $e --nf $nf --assets as$f --bg $BG --model model_birefnet.onnx --out out --tag $t --wd wd > l_$t.log 2>&1; then
+            s0=$(date +%s); AT=""; XS="mp4 json a.tar.zst"
+            # α 가 이미 있으면(Modal GPU 추론본, 12/28) 추론 건너뛰고 합성·판정만
+            if curl -sfL --retry 2 -o a.tar.zst "$B/o_$t.a.tar.zst"; then AT="--alpha-tar a.tar.zst"; XS="mp4 json"; echo "$t alpha"; fi
+            if python3 ../gs/chromakey/hark/ck_unit.py --src u.mp4 --k $k --s $s --e $e --nf $nf --assets as$f --bg $BG --model model_birefnet.onnx --out out --tag $t --wd wd $AT > l_$t.log 2>&1; then
               ok=1
-              for x in mp4 json a.tar.zst; do curl -sf --retry 4 -T out/$t.$x "$B/o_$t.$x" >/dev/null || ok=0; done
+              for x in $XS; do curl -sf --retry 4 -T out/$t.$x "$B/o_$t.$x" >/dev/null || ok=0; done
               [ $ok = 1 ] && echo "$t $(( $(date +%s)-s0 ))" >> done.txt || echo "$t up" >> bad.txt
               rm -f out/$t.*
             else echo "$t rc" >> bad.txt; tail -15 l_$t.log; fi
-            rm -rf wd u.mp4
+            rm -rf wd u.mp4 a.tar.zst
           done < ul.txt
           python3 - <<PY
           import json, os
