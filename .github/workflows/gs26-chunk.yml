@@ -58,5 +58,5 @@ jobs:
                  cpu=open('/proc/cpuinfo').read().split('model name')[1].split('\n')[0].strip(': '))
           json.dump(d,open('o.json','w'))
           PY
-          curl -sf --retry 3 -T o.json "$B/o_g$G.json" >/dev/null
+          curl -sf --retry 3 -T o.json "$B/o_g$G.json" >/dev/null || echo "보고 올리기 실패(이미 정리됨?)"
           [ ! -s bad.txt ]
