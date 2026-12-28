@@ -1,0 +1,62 @@
+name: ck-v73
+run-name: ck-v73 ${{ inputs.tag }}
+# 하크 크로마키 v7.3b 새 갓 PIP 녹화 단위 처리(godsunbi chromakey/hark/ck_unit.py) — 2026-12-28 Hark(사용자 17:31 "수정해서 쭉 뽑자").
+# 오라클 A1 tools/ckpip.py 가 단위 영상(원본 키프레임부터 -c copy)·자산 묶음을 짧은 만료 서명 URL로 내보내고 이 워크플로를 부른다.
+# 잡 하나가 단위 여러 개를 차례로 처리하고 결과(합성 mp4·검증 json·raw α 묶음)를 같은 서명 URL로 바로 PUT. 아티팩트 없음, URL은 로그에서 가림.
+on:
+  workflow_dispatch:
+    inputs:
+      base: {description: "서명 URL 접두(…/ae/x26/<bid>/<exp>/<sig>)", required: true}
+      units: {description: 'JSON 배열 [{"t":"f1u000","f":1,"k":0,"s":0,"e":300,"nf":36042}, ...]', required: true}
+      budget: {description: "잡 시간 예산(분) — 넘으면 다음 단위를 시작하지 않음", required: false, default: "325"}
+      tag: {description: "실행 이름", required: true}
+permissions: {}
+jobs:
+  w:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: chany2m4655/godsunbi
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: gs
+          sparse-checkout: |
+            chromakey/hark
+            rec
+      - name: units
+        env:
+          B: ${{ inputs.base }}
+          U: ${{ inputs.units }}
+          BUDGET: ${{ inputs.budget }}
+        run: |
+          echo "::add-mask::$B"
+          set -u; T0=$(date +%s); mkdir -p w && cd w
+          (sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y ffmpeg zstd >/dev/null) &
+          pip -q install onnxruntime opencv-python-headless numpy scipy >/dev/null 2>&1 &
+          curl -sfL --retry 3 -o model_birefnet.onnx https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx &
+          wait; nproc; ffmpeg -version | head -1
+          echo "$U" > units.json
+          python3 -c "import json;[print(u['t'],u['f'],u['k'],u['s'],u['e'],u['nf']) for u in json.load(open('units.json'))]" > ul.txt
+          for f in $(cut -d' ' -f2 ul.txt | sort -u); do mkdir -p as$f && curl -sfL --retry 3 "$B/assets_$f.tar" | tar x -C as$f; done
+          BG=$PWD/../gs/rec/bg_sarang_byeong_night.jpg
+          while read t f k s e nf; do
+            el=$(( ($(date +%s) - T0) / 60 ))
+            if [ $el -gt $BUDGET ]; then echo "$t skip(budget $el)" >> skip.txt; continue; fi
+            curl -sfL --retry 3 -o u.mp4 "$B/u_$t.mp4" || { echo "$t get" >> bad.txt; continue; }
+            s0=$(date +%s)
+            if python3 ../gs/chromakey/hark/ck_unit.py --src u.mp4 --k $k --s $s --e $e --nf $nf --assets as$f --bg $BG --model model_birefnet.onnx --out out --tag $t --wd wd > l_$t.log 2>&1; then
+              ok=1
+              for x in mp4 json a.tar.zst; do curl -sf --retry 4 -T out/$t.$x "$B/o_$t.$x" >/dev/null || ok=0; done
+              [ $ok = 1 ] && echo "$t $(( $(date +%s)-s0 ))" >> done.txt || echo "$t up" >> bad.txt
+              rm -f out/$t.*
+            else echo "$t rc" >> bad.txt; tail -15 l_$t.log; fi
+            rm -rf wd u.mp4
+          done < ul.txt
+          python3 - <<PY
+          import json, os
+          rd = lambda p: open(p).read().split('\n') if os.path.exists(p) else []
+          json.dump(dict(done=rd('done.txt'), bad=rd('bad.txt'), skip=rd('skip.txt'), cpu=open('/proc/cpuinfo').read().split('model name')[1].split('\n')[0].strip(': ')), open('o.json', 'w'))
+          PY
+          curl -sf --retry 3 -T o.json "$B/o_job_${{ inputs.tag }}.json" >/dev/null || true
+          [ ! -s bad.txt ]
