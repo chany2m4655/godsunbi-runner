@@ -1,0 +1,55 @@
+name: ck-pip
+# 하크 크로마키 v7.2 PIP 모드 합성(godsunbi chromakey/hark/comp_pip.py). ck-infer(per 모드) 결과 α 아티팩트를 받아 구간별 mp4 를 만든다.
+# 결과는 1일 아티팩트 → 받은 뒤 바로 삭제(공개 리포).
+on:
+  workflow_dispatch:
+    inputs:
+      infer_run: {description: "ck-infer run id", required: true}
+      tag: {description: "ck-infer tag(예 pip10)", required: true}
+      jobs: {description: "잡 번호 JSON 배열(= ck-infer 잡 번호)", required: true}
+      per: {description: "ck-infer per(잡당 청크 수)", required: true, default: "17"}
+      segs: {description: "segs.json 내용(조각 경계)", required: true}
+      bg: {description: "godsunbi 안 배경 경로", required: true, default: "rec/bg_sarang_byeong_night.jpg"}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  comp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        j: ${{ fromJSON(inputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: chany2m4655/godsunbi
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: gs
+          sparse-checkout: |
+            chromakey/hark
+            rec
+      - uses: actions/download-artifact@v4
+        with: {name: "src-${{ inputs.tag }}", path: wd, run-id: "${{ inputs.infer_run }}", github-token: "${{ github.token }}"}
+      - name: α 받기(앞·뒤 잡 포함)
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          J=${{ matrix.j }}
+          for k in $((J-1)) $J $((J+1)); do
+            [ $k -lt 0 ] && continue
+            id=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/runs/${{ inputs.infer_run }}/artifacts?per_page=100" | python3 -c "import json,sys;a=[x['id'] for x in json.load(sys.stdin)['artifacts'] if x['name']=='ck-${{ inputs.tag }}-$k'];print(a[0] if a else '')")
+            [ -z "$id" ] && continue
+            curl -sL -H "Authorization: Bearer $GH_TOKEN" -o a$k.zip "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$id/zip" && unzip -q -o a$k.zip -d wd && rm a$k.zip
+          done
+          cd wd && for z in alpha_raw_*.u8.zst; do zstd -q -d --rm "$z"; done; ls | head; du -sh .
+      - name: 합성
+        run: |
+          sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y ffmpeg >/dev/null
+          pip -q install opencv-python-headless numpy scipy
+          echo '${{ inputs.segs }}' > wd/segs.json
+          J=${{ matrix.j }}; F=$(( ${{ inputs.per }} * 60 )); S=$((J*F)); E=$((S+F))
+          mkdir -p out
+          python3 gs/chromakey/hark/comp_pip.py wd gs/${{ inputs.bg }} out/seg_$(printf %02d $J).mp4 --range $S $E --matte-stats out/seg_$(printf %02d $J).json --fails out/fails_$(printf %02d $J)
+      - uses: actions/upload-artifact@v4
+        with: {name: "pip-${{ inputs.tag }}-${{ matrix.j }}", path: out, retention-days: 1, compression-level: 0}
